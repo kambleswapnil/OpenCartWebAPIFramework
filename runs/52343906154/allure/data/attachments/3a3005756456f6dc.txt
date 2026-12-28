@@ -1,0 +1,10 @@
+user creds: pw123 : pwbatchtest@open.com
+search key: imac
+Actual Product Details:  Map(6) {
+  'ProductImages' => 3,
+  'Brand' => 'Apple',
+  'Product Code' => 'Product 14',
+  'Availability' => 'Out Of Stock',
+  'ProductPrice' => '$122.00',
+  'ExTaxPrice' => '$100.00'
+}
