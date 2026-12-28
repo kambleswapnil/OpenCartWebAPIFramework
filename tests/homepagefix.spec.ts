@@ -8,17 +8,17 @@ test.beforeEach(async ({ loginPage }) => {
     // homePage = new HomePage(page);
 })
 
-test('home page title test', async ({ homePage }) => {
+test('home page title test', { tag: ['@smoke', '@sanity', '@regression', '@ui'] }, async ({ homePage }) => {
     let pageTitle = await homePage.getPageTitle();
     console.log('home page title:', pageTitle);
     expect(pageTitle).toBe('My Account')
 });
 
-test('logout link exist test', async ({ homePage }) => {
+test('logout link exist test', { tag: ['@sanity', '@regression', '@ui'] }, async ({ homePage }) => {
     expect(await homePage.isLogoutLinkExist()).toBeTruthy();
 })
 
-test('home page headers exist test', async ({ homePage }) => {
+test('home page headers exist test', { tag: ['@sanity', '@regression', '@ui'] }, async ({ homePage }) => {
     let allHeaders = await homePage.getHomePageHeaders();
     console.log('home page headers: ', allHeaders);
     expect(allHeaders).toHaveLength(4);

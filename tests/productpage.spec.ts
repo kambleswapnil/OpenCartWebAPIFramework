@@ -8,13 +8,13 @@ test.beforeEach(async ({ loginPage }) => {
     await loginPage.doLogin(process.env.APPUSERNAME!, process.env.APPPASSWORD!);
 });
 
-test('verify company logo exists on product page', async ({ homePage, searchResultPage, basePage }) => {
+test('verify company logo exists on product page', { tag: ['@regression', '@ui'] }, async ({ homePage, searchResultPage, basePage }) => {
     await homePage.doSearch('macbook');
     await searchResultPage.selectProduct('MacBook Pro');
     // expect(await basePage.isLogoVisible()).toBeTruthy();
 })
 
-test('verify product image count', async ({ homePage, searchResultPage, productInfoPage }) => {
+test('verify product image count', { tag: ['@sanity', '@regression', '@ui'] }, async ({ homePage, searchResultPage, productInfoPage }) => {
     await homePage.doSearch('macbook');
     await searchResultPage.selectProduct('MacBook Pro');
     let imgCount = await productInfoPage.getProductImagesCount();
@@ -22,7 +22,7 @@ test('verify product image count', async ({ homePage, searchResultPage, productI
     expect(imgCount).toBe(4);
 });
 
-test('verify product Information/Data', async ({ homePage, searchResultPage, productInfoPage }) => {
+test('verify product Information/Data', { tag: ['@sanity', '@regression', '@ui'] }, async ({ homePage, searchResultPage, productInfoPage }) => {
     await homePage.doSearch('macbook');
     await searchResultPage.selectProduct('MacBook Pro');
     let actualProductInfoMap = await productInfoPage.getProductInfo();
@@ -39,7 +39,7 @@ test('verify product Information/Data', async ({ homePage, searchResultPage, pro
 
 const productData = CsvHelper.readCsv('src/data/product.csv');
 for (const row of productData) {
-    test(`verify product Information/Data - ${row.searchKey} : ${row.productName}`, async ({ homePage, searchResultPage, productInfoPage }) => {
+    test(`verify product Information/Data - ${row.searchKey} : ${row.productName}`, { tag: ['@regression', '@ui'] }, async ({ homePage, searchResultPage, productInfoPage }) => {
         await homePage.doSearch(row.searchKey);
         await searchResultPage.selectProduct(row.productName);
         let actualProductInfoMap = await productInfoPage.getProductInfo();

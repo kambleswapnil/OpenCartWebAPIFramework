@@ -49,7 +49,7 @@ let userSchema = {
     ]
 };
 
-test('POST - create a user', async ({ apiHelper }) => {
+test('POST - create a user', { tag: ['@regression', '@api'] }, async ({ apiHelper }) => {
     let userResponse = await createUser(apiHelper);
 
     let response = await apiHelper.get(`/public/v2/users/${userResponse.id}`, AUTH_HEADER);
@@ -70,7 +70,7 @@ let userArraySchema = {
     "items": userSchema
 };
 
-test('POST - get all user', async ({ apiHelper }) => {
+test('POST - get all user', { tag: ['@regression', '@api'] }, async ({ apiHelper }) => {
 
     let getUsersResponse = await apiHelper.get(`/public/v2/users`, AUTH_HEADER);
     expect(getUsersResponse.status).toBe(200);

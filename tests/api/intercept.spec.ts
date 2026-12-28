@@ -5,7 +5,7 @@ import { test, expect } from '@playwright/test'
 //** = wildcard -- matched all urls
 
 //intercept the network calls
-test('intercept and log requests', async ({ page }) => {
+test('intercept and log requests', { tag: ['@regression', '@ui'] }, async ({ page }) => {
     page.route('**/*', async (route) => {
         console.log(route.request().method(), route.request().url());
         await route.continue(); //url1 -- capture and continue /..url2 -- capture & continue
@@ -17,7 +17,7 @@ test('intercept and log requests', async ({ page }) => {
 //intercept with mocking:
 //mocking: fake data/response
 
-test('mock search data api', async ({ page }) => {
+test('@regression mock search data api', { tag: ['@regression', '@ui'] }, async ({ page }) => {
 
     let fakeProducts = [
         { name: 'Fake MacBook Pro', price: "$599" },

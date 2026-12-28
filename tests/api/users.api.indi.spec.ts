@@ -16,7 +16,7 @@ async function createUser(apiHelper: any) {
     return response.body;
 }
 
-test('POST - create a user', async ({ apiHelper }) => {
+test('POST - create a user', { tag: ['@sanity', '@regression', '@api'] }, async ({ apiHelper }) => {
     let userResponse = await createUser(apiHelper);
 
     let response = await apiHelper.get(`/public/v2/users/${userResponse.id}`, AUTH_HEADER);
@@ -24,7 +24,7 @@ test('POST - create a user', async ({ apiHelper }) => {
     expect(response.body.name).toBe('Max Still2');
 })
 
-test('PUT - update a user', async ({ apiHelper }) => {
+test('PUT - update a user', { tag: ['@sanity', '@regression', '@api'] }, async ({ apiHelper }) => {
     let userResponse = await createUser(apiHelper);
 
     let userData = {
@@ -43,7 +43,7 @@ test('PUT - update a user', async ({ apiHelper }) => {
     expect(response.body.status).toBe(userData.status);
 })
 
-test('DELETE - delete a user', async ({ apiHelper }) => {
+test('DELETE - delete a user', { tag: ['@sanity', '@regression', '@api'] }, async ({ apiHelper }) => {
     let userResponse = await createUser(apiHelper);
 
     let response = await apiHelper.delete(`/public/v2/users/${userResponse.id}`, AUTH_HEADER);

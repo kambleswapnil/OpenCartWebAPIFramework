@@ -9,14 +9,14 @@ test.beforeEach(async ({ loginPage }) => {
 
 const productData = CsvHelper.readCsv('src/data/product.csv');
 for (const row of productData) {
-    test(`verify search with product - ${row.searchKey} : ${row.productName}`, async ({ homePage, searchResultPage }) => {
+    test(`verify search with product - ${row.searchKey} : ${row.productName}`, { tag: ['@sanity', '@regression', '@ui'] }, async ({ homePage, searchResultPage }) => {
         await homePage.doSearch(row.searchKey);
         expect(await searchResultPage.getProductSearchResultCount()).toBe(Number(row.resultCount));
     })
 }
 
 for (const row of productData) {
-    test(`verify user is able to land on the product page - ${row.searchKey} : ${row.productName}`, async ({ homePage, searchResultPage, page }) => {
+    test(`verify user is able to land on the product page - ${row.searchKey} : ${row.productName}`, { tag: ['@sanity', '@regression', '@ui'] }, async ({ homePage, searchResultPage, page }) => {
         await homePage.doSearch(row.searchKey);
         await searchResultPage.selectProduct(row.productName);
         expect(await page.title()).toBe(row.productName);

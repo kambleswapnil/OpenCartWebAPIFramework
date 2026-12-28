@@ -1,9 +1,9 @@
 
 import { test, expect } from '@playwright/test';
 
-let AUTH_TOKEN = { Authorization: 'Bearer gorest_NZnyvABUaOXJTl1lJLnZ3lnP0He3kKIE3vVjmrxvhcC1FaloQ' };
+let AUTH_TOKEN = { Authorization: `Bearer ${process.env.API_TOKEN!}` };
 
-test('get user test', async ({ request }) => {
+test('get user test', { tag: ['@regression', '@api'] }, async ({ request }) => {
     let response = await request.get('https://gorest.co.in/public/v2/users/8747152', {
         headers: AUTH_TOKEN
     });
@@ -18,7 +18,7 @@ test('get user test', async ({ request }) => {
     expect(response.status()).toBe(200);
 });
 
-test('create a user test', async ({ request }) => {
+test('create a user test', { tag: ['@regression', '@api'] }, async ({ request }) => {
 
     //js object
     let userData = {
@@ -40,7 +40,7 @@ test('create a user test', async ({ request }) => {
     console.log(response.statusText());
 })
 
-test('update a user test', async ({ request }) => {
+test('update a user test', { tag: ['@regression', '@api'] }, async ({ request }) => {
 
     let userData = {
         name: 'Max Still23',
@@ -61,7 +61,7 @@ test('update a user test', async ({ request }) => {
     console.log(response.statusText());
 });
 
-test('patch a user test', async ({ request }) => {
+test('patch a user test', { tag: ['@regression', '@api'] }, async ({ request }) => {
     let userData = {
         status: 'inactive'
     }
@@ -77,7 +77,7 @@ test('patch a user test', async ({ request }) => {
     console.log(response.statusText());
 });
 
-test('delete a user test', async ({ request }) => {
+test('delete a user test', { tag: ['@regression', '@api'] }, async ({ request }) => {
     let response = await request.delete('https://gorest.co.in/public/v2/users/8745220', {
         headers: AUTH_TOKEN
     });

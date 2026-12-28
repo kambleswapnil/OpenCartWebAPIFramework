@@ -8,13 +8,13 @@ test.describe.serial('running e2e go rest crud api tests', () => {
     let AUTH_HEADER = { Authorization: `Bearer ${TOKEN}` };
 
     //GET test
-    test('GET API -- get all users', async ({ apiHelper }) => {
+    test('GET API -- get all users', { tag: ['@smoke', '@sanity', '@regression', '@api'] }, async ({ apiHelper }) => {
         let response = await apiHelper.get('/public/v2/users', AUTH_HEADER);
         expect(response.status).toBe(200);
         expect(response.body.length).toBeGreaterThan(0);
     })
 
-    test('POST API -- create a user', async ({ apiHelper }) => {
+    test('POST API -- create a user', { tag: ['@regression', '@api'] }, async ({ apiHelper }) => {
 
         let userData = {
             name: 'Max Still2',
@@ -30,7 +30,7 @@ test.describe.serial('running e2e go rest crud api tests', () => {
         console.log('Created User Id: ', userId);
     })
 
-    test('PUT API -- update user', async ({ apiHelper }) => {
+    test('PUT API -- update user', { tag: ['@regression', '@api'] }, async ({ apiHelper }) => {
 
         let userData = {
             name: 'Max Still23',
@@ -43,7 +43,7 @@ test.describe.serial('running e2e go rest crud api tests', () => {
         expect(response.body.status).toBe(userData.status);
     });
 
-    test('DELETE API -- Delete a user', async ({ apiHelper }) => {
+    test('DELETE API -- Delete a user', { tag: ['@regression', '@api'] }, async ({ apiHelper }) => {
         let response = await apiHelper.delete(`/public/v2/users/${userId}`, AUTH_HEADER);
         expect(response.status).toBe(204);
     })

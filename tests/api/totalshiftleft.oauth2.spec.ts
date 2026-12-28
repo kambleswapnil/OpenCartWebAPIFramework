@@ -23,7 +23,7 @@ test.beforeEach('POST - generate the access token', async ({ request }) => {
     accessToken = jsonResponse.access_token;
 })
 
-test('GET - get data', async ({ request }) => {
+test('GET - get data', { tag: ['@smoke', '@sanity', '@regression', '@api'] }, async ({ request }) => {
     let baseURL = 'https://demo.totalshiftleft.ai';
     let endpointURL = '/auth/protected/oauth2';
 
@@ -37,7 +37,7 @@ test('GET - get data', async ({ request }) => {
 
 })
 
-test('GET - get product data', async ({ request }) => {
+test('GET - get product data', { tag: ['@sanity', '@regression', '@api'] }, async ({ request }) => {
     let baseURL = 'https://demo.totalshiftleft.ai';
     let endpointURL = '/api/v1/products';
 
