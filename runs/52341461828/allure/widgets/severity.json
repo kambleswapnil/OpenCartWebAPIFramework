@@ -1,0 +1,1 @@
+[{"uid":"e0a869b15c6836a6","name":"GET - get data","time":{"start":1798477302716,"stop":1798477303542,"duration":826},"status":"passed","severity":"normal"},{"uid":"cdee5eb49c607d04","name":"GET API -- get all users","time":{"start":1798477272279,"stop":1798477273253,"duration":974},"status":"passed","severity":"normal"}]
