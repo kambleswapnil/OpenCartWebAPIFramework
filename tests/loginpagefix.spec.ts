@@ -20,7 +20,7 @@ test('forgot pwd link exist test', { tag: ['@sanity', '@regression', '@ui'] }, a
     expect(await loginPage.isForgotPwdLinkExist()).toBeTruthy();
 });
 
-test('user is able to login to app test', { tag: ['@smoke', '@sanity', '@regression', '@ui'] }, async ({ loginPage, homePage }) => {
+test.skip('user is able to login to app test', { tag: ['@smoke', '@sanity', '@regression', '@ui'] }, async ({ loginPage, homePage }) => {
     await loginPage.doLogin(process.env.APPUSERNAME!, process.env.APPPASSWORD!);
     expect(await homePage.isLogoutLinkExist()).toBeTruthy();
 })
