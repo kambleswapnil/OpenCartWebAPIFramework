@@ -1,0 +1,9 @@
+{
+  id: 'cccccccc-cccc-cccc-cccc-cccccccccccc',
+  name: 'Standing Desk',
+  price: 349,
+  description: 'Electric height-adjustable standing desk',
+  stock: 20,
+  category: 'furniture',
+  created_at: '2026-01-01T00:00:00.000Z'
+}
