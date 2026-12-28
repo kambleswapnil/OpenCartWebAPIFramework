@@ -17,6 +17,8 @@ allure-results/
 allure-report/
 playwright-report/
 test-results/
+reporting-labs/
+reporting-labs.history.json
 
 # build
 dist/

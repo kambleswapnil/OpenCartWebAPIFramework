@@ -21,11 +21,14 @@
     "@types/node": "^26.6.11",
     "allure-commandline": "^2.46.2",
     "allure-playwright": "^3.16.0",
+    "reporting-labs": "^0.6.26",
+    "typescript": "^5.9.3",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "dependencies": {
     "ajv": "^8.21.0",
     "csv-parse": "^7.0.3",
-    "dotenv": "^18.0.10"
+    "dotenv": "^18.0.10",
+    "playwright": "^1.65.2"
   }
 }

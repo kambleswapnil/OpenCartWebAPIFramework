@@ -34,14 +34,17 @@ export default defineConfig({
     ? [
       ["blob"],
       ["html", { outputFolder: "reports/html-report", open: "never" }],
-      ["allure-playwright", { outputFolder: "allure-results", suiteTitle: true }]
+      ["allure-playwright", { outputFolder: "allure-results", suiteTitle: true }],
+      ["reporting-labs", { outputFolder: "reporting-labs", emitJson: true }]
     ]
     : [
       ["blob", { outputDir: "blob-report" }],
       ["list"],
       ["html", { outputFolder: "reports/html-report", open: "never" }],
-      ["allure-playwright", { outputFolder: "allure-results", suiteTitle: true }]
+      ["allure-playwright", { outputFolder: "allure-results", suiteTitle: true }],
+      ["reporting-labs", { outputFolder: "reporting-labs", emitJson: true }]
     ],
+
 
   /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
   use: {
