@@ -20,7 +20,7 @@ type pageFixtures = {
 export let test = baseTest.extend<pageFixtures>({
     basePage: async ({ page }, use) => {
         let basePage = new BasePage(page);
-        use(basePage);
+        await use(basePage);
     },
 
     loginPage: async ({ page }, use) => {
@@ -41,7 +41,7 @@ export let test = baseTest.extend<pageFixtures>({
 
     productInfoPage: async ({ page }, use) => {
         let productInfoPage = new ProductInfoPage(page);
-        use(productInfoPage);
+        await use(productInfoPage);
     },
 
     testData: async ({ }, use) => {

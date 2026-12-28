@@ -6,7 +6,7 @@ import { test, expect } from '@playwright/test'
 
 //intercept the network calls
 test('intercept and log requests', { tag: ['@regression', '@ui'] }, async ({ page }) => {
-    page.route('**/*', async (route) => {
+    await page.route('**/*', async (route) => {
         console.log(route.request().method(), route.request().url());
         await route.continue(); //url1 -- capture and continue /..url2 -- capture & continue
     });
@@ -17,13 +17,13 @@ test('intercept and log requests', { tag: ['@regression', '@ui'] }, async ({ pag
 //intercept with mocking:
 //mocking: fake data/response
 
-test('@regression mock search data api', { tag: ['@regression', '@ui'] }, async ({ page }) => {
+test('mock search data api', { tag: ['@regression', '@ui'] }, async ({ page }) => {
 
     let fakeProducts = [
         { name: 'Fake MacBook Pro', price: "$599" },
         { name: 'Fake iphone 20 ', price: "$999" }
     ];
-    page.route('**/index.php?route=product/search&search=macbook', (route) => {
+    await page.route('**/index.php?route=product/search&search=macbook', (route) => {
         route.fulfill({
             status: 200,
             contentType: 'application/json',
@@ -41,4 +41,7 @@ test('@regression mock search data api', { tag: ['@regression', '@ui'] }, async 
     });
 
     console.log('fake json response: ', fakeJson);
+
+    expect(fakeJson).toEqual(fakeProducts);
+    expect(fakeJson).toHaveLength(2);
 })

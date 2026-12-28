@@ -9,8 +9,18 @@ type apiFixture = {
 export let test = baseTest.extend<apiFixture>({
 
     apiHelper: async ({ request }, use) => {
-        let apiHelper = new ApiHelper(request, process.env.API_BASE_URL!);
+        const baseURL = process.env.API_BASE_URL;
+
+        if (!baseURL) {
+            throw new Error(
+                "API_BASE_URL environment variable is missing"
+            );
+        }
+
+        const apiHelper = new ApiHelper(request, baseURL);
+
         await use(apiHelper);
+
     }
 })
 

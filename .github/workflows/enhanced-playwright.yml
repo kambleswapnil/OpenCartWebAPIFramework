@@ -1,0 +1,356 @@
+
+name: Playwright Automation
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: GitHub environment
+        type: choice
+        options: [QA, dev, stage, Prod]
+        default: QA
+      suite:
+        description: Test suite
+        type: choice
+        options: [all, smoke, sanity, regression]
+        default: all
+      kind:
+        description: Test type (uses tags)
+        type: choice
+        options: [all, ui, api]
+        default: all
+      browser:
+        description: UI browser (API-only runs use one project)
+        type: choice
+        options: [chromium, firefox, webkit, all]
+        default: chromium
+      mode:
+        description: Execution mode
+        type: choice
+        options: [normal, sharded]
+        default: normal
+      shards:
+        description: Shard count (ignored in normal mode)
+        type: choice
+        options: ['2', '4', '6', '8']
+        default: '2'
+      workers:
+        description: Workers per runner
+        type: choice
+        options: ['1', '2', '4']
+        default: '2'
+      retries:
+        description: Retries per failed test
+        type: choice
+        options: ['0', '1', '2']
+        default: '1'
+      pages:
+        description: Publish reports to gh-pages (artifacts are always retained)
+        type: boolean
+        default: false
+      slack:
+        description: Send Slack summary
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      target: {type: string, default: QA}
+      suite: {type: string, default: all}
+      kind: {type: string, default: all}
+      browser: {type: string, default: chromium}
+      mode: {type: string, default: normal}
+      shards: {type: string, default: '2'}
+      workers: {type: string, default: '2'}
+      retries: {type: string, default: '1'}
+      pages: {type: boolean, default: false}
+      slack: {type: boolean, default: false}
+    secrets:
+      BASE_URL: {required: false}
+      APPUSERNAME: {required: false}
+      APPPASSWORD: {required: false}
+      API_BASE_URL: {required: false}
+      API_TOKEN: {required: false}
+      OAUTH_CLIENT_ID: {required: false}
+      OAUTH_CLIENT_SECRET: {required: false}
+      GRANT_TYPE: {required: false}
+      SLACK_WEBHOOK_URL: {required: false}
+  pull_request:
+    paths: ['tests/**', 'src/**', 'config/**', 'package*.json', 'playwright.config.ts', '.github/workflows/playwright.yml']
+  schedule:
+    - cron: '30 20 * * *'
+
+permissions:
+  contents: read
+
+env:
+  CI: 'true'
+  TARGET: ${{ inputs.target || 'QA' }}
+  SUITE: ${{ inputs.suite || 'regression' }}
+  KIND: ${{ inputs.kind || 'all' }}
+  BROWSER: ${{ inputs.browser || 'chromium' }}
+  MODE: ${{ inputs.mode || 'sharded' }}
+  SHARDS: ${{ inputs.shards || '2' }}
+  WORKERS: ${{ inputs.workers || '2' }}
+  RETRIES: ${{ inputs.retries || '1' }}
+
+jobs:
+  # PR code never receives environment secrets. Discovery checks imports and test data.
+  discovery:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - run: npm ci --ignore-scripts
+      - name: Collect tests without printing credential-bearing test names
+        run: |
+          npx --no-install playwright test --list --reporter=list > "$RUNNER_TEMP/list.txt"
+          tail -1 "$RUNNER_TEMP/list.txt"
+
+  plan:
+    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && (github.event_name != 'schedule' || vars.ENABLE_PW_NIGHTLY == 'true')
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+      grep: ${{ steps.plan.outputs.grep }}
+      target: ${{ steps.plan.outputs.target }}
+      envname: ${{ steps.plan.outputs.envname }}
+    steps:
+      - id: plan
+        name: Validate inputs and build tag filter
+        env:
+          PUBLISH: ${{ inputs.pages || false }}
+          ALLOWED: ${{ vars.ALLOW_PW_PAGES }}
+          DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ $TARGET =~ ^(QA|dev|stage|Prod)$ ]]
+          [[ $SUITE =~ ^(all|smoke|sanity|regression)$ ]]
+          [[ $KIND =~ ^(all|ui|api)$ ]]
+          [[ $BROWSER =~ ^(chromium|firefox|webkit|all)$ ]]
+          [[ $MODE =~ ^(normal|sharded)$ && $SHARDS =~ ^(2|4|6|8)$ ]]
+          [[ $WORKERS =~ ^(1|2|4)$ && $RETRIES =~ ^(0|1|2)$ ]]
+          if [[ $PUBLISH == true && ($ALLOWED != true || $GITHUB_REF != "$DEFAULT_REF" || $TARGET == Prod) ]]; then
+            echo "::error::Pages requires ALLOW_PW_PAGES=true, the default branch and a non-production environment."
+            exit 1
+          fi
+          filter='^'
+          for tag in "$SUITE" "$KIND"; do
+            if [[ $tag != all ]]; then filter+="(?=.*(?:^|\\s)@$tag(?:\\s|$))"; fi
+          done
+          if [[ $TARGET == Prod ]]; then
+            if [[ $SUITE != smoke || $GITHUB_REF != "$DEFAULT_REF" ]]; then
+              echo "::error::Prod requires smoke on the default branch and reviewed @prod-safe tests."
+              exit 1
+            fi
+            filter+='(?=.*(?:^|\s)@prod-safe(?:\s|$))'
+          fi
+          n=1
+          if [[ $MODE == sharded ]]; then n=$SHARDS; fi
+          {
+            echo "target=$TARGET"
+            echo "envname=${TARGET,,}"
+            echo "grep=$filter.*"
+            echo "count=$n"
+            echo "matrix=$(jq -cn --argjson n "$n" '[range(1;$n+1)]')"
+          } >> "$GITHUB_OUTPUT"
+          echo "### $TARGET · $SUITE · $KIND · $BROWSER · $n job(s) · $WORKERS worker(s) per job · $RETRIES retries" >> "$GITHUB_STEP_SUMMARY"
+
+  tests:
+    needs: plan
+    name: Playwright ${{ matrix.part }}/${{ needs.plan.outputs.count }}
+    runs-on: ubuntu-latest
+    environment: ${{ needs.plan.outputs.target }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      ENV: ${{ needs.plan.outputs.envname }}
+      TEST_ENV: ${{ needs.plan.outputs.envname }}
+      PART: ${{ matrix.part }}
+      TOTAL: ${{ needs.plan.outputs.count }}
+      FILTER: ${{ needs.plan.outputs.grep }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24', cache: npm}
+      - run: npm ci
+      - name: Prepare temporary CI configuration
+        run: |
+          cat > pw.ci.config.ts <<'TS'
+          import base from './playwright.config.js';
+          import { defineConfig, devices } from '@playwright/test';
+          const chromium = base.projects?.find(p => p.name === 'chromium');
+          if (!chromium) throw Error('Missing chromium project');
+          const projects = [
+            chromium,
+            {name:'firefox', use:devices['Desktop Firefox']},
+            {name:'webkit', use:devices['Desktop Safari']}
+          ];
+          // Run API-only selections once. In an all-browser run, API tests stay on Chromium.
+          const browser = process.env.KIND === 'api' ? 'chromium' : process.env.BROWSER;
+          export default defineConfig({
+            ...base,
+            projects: projects.filter(p => browser === 'all' || p.name === browser)
+              .map(p => browser === 'all' && p.name !== 'chromium'
+                ? {...p, grepInvert: /(?:^|\s)@api(?:\s|$)/} : p),
+            reporter: [['blob'], ['dot']]
+          });
+          TS
+      - name: Install selected browsers
+        run: |
+          browsers=("$BROWSER")
+          if [[ $BROWSER == all ]]; then browsers=(chromium firefox webkit); fi
+          if [[ $KIND == api ]]; then browsers=(chromium); fi
+          npx --no-install playwright install --with-deps "${browsers[@]}"
+      - name: Run selected tests
+        env:
+          BASE_URL: ${{ secrets.BASE_URL }}
+          APPUSERNAME: ${{ secrets.APPUSERNAME }}
+          APPPASSWORD: ${{ secrets.APPPASSWORD }}
+          API_BASE_URL: ${{ secrets.API_BASE_URL }}
+          API_TOKEN: ${{ secrets.API_TOKEN }}
+          OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
+          OAUTH_CLIENT_SECRET: ${{ secrets.OAUTH_CLIENT_SECRET }}
+          GRANT_TYPE: ${{ secrets.GRANT_TYPE }}
+          PLAYWRIGHT_BLOB_OUTPUT_FILE: blob-report/part-${{ matrix.part }}.zip
+        run: |
+          set -euo pipefail
+          args=(-c pw.ci.config.ts --grep "$FILTER" --workers "$WORKERS" --retries "$RETRIES")
+          if (( TOTAL > 1 )); then args+=(--shard="$PART/$TOTAL"); fi
+          npx --no-install playwright test "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pw-blob-${{ matrix.part }}
+          path: blob-report/*.zip
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  reports:
+    needs: [plan, tests]
+    if: always() && !cancelled() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      summary: ${{ steps.merge.outputs.summary }}
+    env:
+      TOTAL: ${{ needs.plan.outputs.count }}
+      ENV: ${{ needs.plan.outputs.envname }}
+      TEST_ENV: ${{ needs.plan.outputs.envname }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24', cache: npm}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pw-blob-*
+          path: blobs
+          merge-multiple: true
+      - name: Restore ReportingLabs history for this selection
+        uses: actions/cache@v4
+        with:
+          path: reporting-labs.history.json
+          key: pw-history-v2-${{ env.TARGET }}-${{ env.SUITE }}-${{ env.KIND }}-${{ env.BROWSER }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            pw-history-v2-${{ env.TARGET }}-${{ env.SUITE }}-${{ env.KIND }}-${{ env.BROWSER }}-
+      - id: merge
+        name: Replay all blobs into one set of reports
+        run: |
+          set -euo pipefail
+          for ((i=1;i<=TOTAL;i++)); do
+            test -s "blobs/part-$i.zip" || { echo "::error::Missing shard $i of $TOTAL"; exit 1; }
+          done
+          cat > merge.cjs <<'JS'
+          module.exports = { reporter: [
+            ['html', {outputFolder:'site/html',open:'never'}],
+            ['junit',{outputFile:'site/results.xml'}],
+            ['allure-playwright',{resultsDir:'raw'}],
+            ['reporting-labs',{outputFolder:'site/rlabs',emitJson:true,pdf:false}]
+          ]};
+          JS
+          npx --no-install playwright merge-reports -c merge.cjs blobs
+          npx --no-install allure generate raw --clean -o site/allure
+          for report in html allure rlabs; do test -s "site/$report/index.html"; done
+          test -s site/results.xml
+          summary=$(jq -er '[.tests[].outcome] as $o |
+            if ($o|length)==0 then error("No reported tests") else
+            "\($o|length) tests · \([$o[]|select(.=="passed")]|length) passed · \([$o[]|select(.=="failed")]|length) failed · \([$o[]|select(.=="flaky")]|length) flaky · \([$o[]|select(.=="skipped")]|length) skipped" end' site/rlabs/report.json)
+          echo "summary=$summary" >> "$GITHUB_OUTPUT"
+          echo "### $TARGET · $SUITE · $KIND · $BROWSER" >> "$GITHUB_STEP_SUMMARY"
+          echo "$summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "Download **playwright-reports** from the workflow run for HTML, Allure, ReportingLabs and JUnit." >> "$GITHUB_STEP_SUMMARY"
+          cat > site/index.html <<HTML
+          <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+          <title>OpenCart · Run $GITHUB_RUN_ID</title>
+          <style>body{max-width:720px;margin:10vh auto;padding:24px;background:#f3f7fa;color:#183348;font:17px/1.6 system-ui}a{display:block;margin:12px 0;padding:16px;background:white;border-left:5px solid #067e79;color:#155074}small{letter-spacing:.12em}</style>
+          <small>OPENCART / RUN $GITHUB_RUN_ID</small><h1>$TARGET · $SUITE · $KIND</h1>
+          <p>$BROWSER · $TOTAL execution job(s)</p><strong>$summary</strong>
+          <a href="html/index.html">Playwright HTML</a><a href="allure/index.html">Allure</a>
+          <a href="rlabs/index.html">ReportingLabs</a></html>
+          HTML
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-reports
+          path: site/
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 30
+
+  pages:
+    needs: [plan, reports]
+    if: always() && !cancelled() && inputs.pages && needs.reports.result == 'success' && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: gh-pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: playwright-reports, path: published}
+      - name: Exclude JUnit XML from Pages
+        run: rm -f published/results.xml
+      - uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: published
+          destination_dir: runs/${{ github.run_id }}
+          keep_files: true
+      - name: Add report link
+        env:
+          SITE: ${{ vars.PW_PAGES_URL || format('https://{0}.github.io/{1}', github.repository_owner, github.event.repository.name) }}
+        run: echo "[Open reports](${SITE%/}/runs/$GITHUB_RUN_ID/)" >> "$GITHUB_STEP_SUMMARY"
+
+  notify:
+    needs: [plan, tests, reports, pages]
+    if: always() && !cancelled() && inputs.slack && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Send Slack summary
+        env:
+          WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
+          RESULT: ${{ needs.tests.result }}
+          REPORTS: ${{ needs.reports.result }}
+          PAGES: ${{ needs.pages.result }}
+          SUMMARY: ${{ needs.reports.outputs.summary }}
+        run: |
+          set -euo pipefail
+          : "${WEBHOOK:?Set SLACK_WEBHOOK_URL under repository Actions secrets}"
+          link="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          msg="Playwright · $TARGET · $SUITE · $KIND · $BROWSER | Tests $RESULT | Reports $REPORTS | Pages $PAGES | $SUMMARY <$link|Open run>"
+          jq -n --arg text "$msg" '{text:$text}' | curl --fail --silent --show-error --max-time 20 -H 'Content-Type: application/json' --data-binary @- "$WEBHOOK"
+
