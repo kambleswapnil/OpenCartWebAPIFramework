@@ -1,0 +1,3 @@
+"DESCRIPTION","DURATION IN MS","NAME","PARENT SUITE","START TIME","STATUS","STOP TIME","SUB SUITE","SUITE","TEST CLASS","TEST METHOD"
+"","763","GET - get data","chromium","2026-12-29","passed","2026-12-29","","api/totalshiftleft.oauth2.spec.ts","",""
+"","904","GET API -- get all users","chromium","2026-12-29","passed","2026-12-29","running e2e go rest crud api tests","api/users.api.sep.spec.ts","",""
