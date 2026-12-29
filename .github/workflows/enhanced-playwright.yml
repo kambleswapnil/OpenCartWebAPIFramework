@@ -1,5 +1,5 @@
 # Save in .github/workflows/ in the Playwright repository.
-name: Playwright Enhanced (gh-pages)
+name: Playwright Enhanced (Publish Reports + Notify)
 run-name: "${{ inputs.environment }} · ${{ inputs.suite }} / ${{ inputs.kind }} · ${{ inputs.shards }} job(s)"
 
 on:
@@ -219,30 +219,38 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-  pages:
-    name: Publish report dashboard
+  notify:
+    name: Publish Reports + Notify
     needs: [test, reports]
-    if: >-
-      !cancelled() && inputs.pages && needs.reports.result == 'success' &&
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    # Branch publishing, as in e2e.yml. No direct environment deployment from main.
     permissions:
       contents: write
       pages: write
     concurrency:
-      group: gh-pages
+      group: ${{ inputs.pages && 'gh-pages' || format('notify-{0}', github.run_id) }}
       cancel-in-progress: false
-    outputs:
-      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      SUMMARY: ${{ needs.reports.outputs.summary }}
+      TESTS: ${{ needs.test.result }}
+      REPORTS: ${{ needs.reports.result }}
+      TARGET: ${{ inputs.environment }}
+      SUITE: ${{ inputs.suite }}
+      KIND: ${{ inputs.kind }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Download the three merged reports only
+        id: download
+        if: >-
+          !cancelled() && inputs.pages && needs.reports.result == 'success' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         uses: actions/download-artifact@v4
         with: {pattern: 'merged-*', path: all-reports}
       - name: Organize reports for GitHub Pages
+        id: organize
+        if: ${{ !cancelled() && steps.download.outcome == 'success' }}
         shell: python
         env:
           TARGET: ${{ inputs.environment }}
@@ -295,6 +303,7 @@ jobs:
 
       - name: Check branch publishing settings
         id: deploy
+        if: ${{ !cancelled() && steps.organize.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -309,6 +318,8 @@ jobs:
 
       # Push to the configured branch root. Keep existing site files and earlier runs.
       - name: Publish report files to gh-pages
+        id: push
+        if: ${{ !cancelled() && steps.deploy.outcome == 'success' }}
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -318,36 +329,24 @@ jobs:
 
       # A GITHUB_TOKEN push alone does not trigger the branch-based build.
       - name: Request a GitHub Pages build
+        id: build_pages
+        if: ${{ !cancelled() && steps.push.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent; then
+            echo "requested=true" >> "$GITHUB_OUTPUT"
             echo "Pages build requested. Report links may take a few minutes to update." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "::warning::Reports were pushed to gh-pages, but the Pages build request failed. Check the live site or use the run artifacts."
             echo "**Pages build request failed.** Report files are on gh-pages. Use the run artifacts until the site updates." >> "$GITHUB_STEP_SUMMARY"
           fi
-
-  notify:
-    name: Pipeline summary, email and Slack
-    needs: [test, reports, pages]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    env:
-      SUMMARY: ${{ needs.reports.outputs.summary }}
-      TESTS: ${{ needs.test.result }}
-      REPORTS: ${{ needs.reports.result }}
-      PAGES: ${{ needs.pages.result }}
-      SITE: ${{ needs.pages.outputs.url }}
-      TARGET: ${{ inputs.environment }}
-      SUITE: ${{ inputs.suite }}
-      KIND: ${{ inputs.kind }}
-      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-    steps:
       - name: Set status, create HTML email and Slack blocks
         id: status
+        if: always()
+        env:
+          PAGES: ${{ (steps.download.outcome == 'failure' || steps.organize.outcome == 'failure' || steps.deploy.outcome == 'failure') && 'failure' || steps.push.outcome }}
+          SITE: ${{ steps.build_pages.outputs.requested == 'true' && steps.deploy.outputs.page_url || '' }}
         shell: python
         run: |
           import os, json
@@ -367,6 +366,8 @@ jobs:
           title = f"Playwright #{e['GITHUB_RUN_NUMBER']} · {e['TARGET']} · {overall}"
           details = f"{e['SUITE']} / {e['KIND']} · Shards {e['TOTAL']}"
           details += " · " + (e.get("SUMMARY") or "Counts unavailable")
+          if e['PAGES'] == 'success' and not e.get('SITE'):
+              details += ' · Pages build unconfirmed. Use the run artifacts.'
           info = f"Branch {e['GITHUB_REF_NAME']} · Triggered by {e['GITHUB_ACTOR']}"
           links = [('GitHub Actions and artifacts', e['RUN_URL'])]
           if e['PAGES'] == 'success' and e.get('SITE'):
@@ -424,7 +425,7 @@ jobs:
           Path('slack.json').write_text(json.dumps({'text':title,'blocks':blocks}))
 
       - name: Check email settings
-        if: inputs.email
+        if: always() && inputs.email && steps.status.outcome == 'success'
         id: mail
         env:
           RECIPIENT: ${{ secrets.EMAIL_TO }}
@@ -437,7 +438,7 @@ jobs:
             echo "::warning::Email skipped. Set EMAIL_USERNAME, EMAIL_PASSWORD and EMAIL_TO."
           fi
       - name: Send email with dashboard
-        if: steps.mail.outputs.ready == 'true'
+        if: always() && steps.mail.outputs.ready == 'true'
         continue-on-error: true
         uses: dawidd6/action-send-mail@v3
         with:
