@@ -1,5 +1,6 @@
 # Save in .github/workflows/ in the Playwright repository.
-name: Playwright Baseline
+name: Playwright Enhanced
+run-name: "${{ inputs.environment }} · ${{ inputs.suite }} / ${{ inputs.kind }} · ${{ inputs.shards }} job(s)"
 
 on:
   workflow_dispatch:
@@ -11,7 +12,7 @@ on:
         options: [QA, dev, stage]
         default: QA
       suite:
-        description: Test suite
+        description: Test suite (all runs full regression, other choices filter by tag)
         type: choice
         options: [all, smoke, sanity, regression]
         default: all
@@ -49,6 +50,7 @@ env:
   TOTAL: ${{ inputs.shards }}
 
 jobs:
+  # Sections 1 and 3. One selected environment, one execution split across the matrix.
   test:
     name: Chromium ${{ matrix.part }}/${{ inputs.shards }}
     runs-on: ubuntu-latest
@@ -64,10 +66,22 @@ jobs:
       - uses: actions/setup-node@v6
         with: {node-version: '24', cache: npm}
       - run: npm ci
-      - run: npx --no-install playwright install --with-deps chromium
+      - name: Cache Chromium
+        id: browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: chromium-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+      - if: steps.browser.outputs.cache-hit != 'true'
+        run: npx --no-install playwright install --with-deps chromium
+      - if: steps.browser.outputs.cache-hit == 'true'
+        run: npx --no-install playwright install-deps chromium
 
       - name: Run selected tests
         env:
+          PLAYWRIGHT_HTML_OPEN: never
+          PLAYWRIGHT_HTML_OUTPUT_DIR: reports/html-report
+          REPORTING_LABS_OUTPUT_FOLDER: reporting-labs
           PART: ${{ matrix.part }}
           SUITE: ${{ inputs.suite }}
           KIND: ${{ inputs.kind }}
@@ -82,7 +96,7 @@ jobs:
           GRANT_TYPE: ${{ secrets.GRANT_TYPE }}
         run: |
           set -euo pipefail
-          args=(--project=chromium --reporter=dot,blob)
+          args=(--project=chromium --reporter=dot,blob,html,allure-playwright,reporting-labs)
           # Each selected tag must match as a whole word, in either order.
           filter='^'
           for tag in "$SUITE" "$KIND"; do
@@ -104,66 +118,106 @@ jobs:
           overwrite: true
           retention-days: 7
 
+      - name: Save individual reports and raw Allure results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-reports-${{ matrix.part }}
+          path: |
+            reports/html-report/
+            allure-results/
+            reporting-labs/
+          retention-days: 30
+          overwrite: true
+          if-no-files-found: warn
+
+  # Sections 2 and 3. Replay the blobs once for consistent totals and one history entry.
   reports:
+    name: Merge reports and calculate results
     needs: test
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    outputs:
+      summary: ${{ steps.merge.outputs.summary }}
     steps:
       - uses: actions/checkout@v6
         with: {persist-credentials: false}
       - uses: actions/setup-node@v6
         with: {node-version: '24', cache: npm}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
       - run: npm ci
       - uses: actions/download-artifact@v4
         with:
           pattern: pw-blob-*
           path: blobs
           merge-multiple: true
-
-      - name: Merge results into Playwright HTML
+      - name: Restore ReportingLabs history for this environment and selection
+        uses: actions/cache@v4
+        with:
+          path: reporting-labs.history.json
+          key: labs-v1-${{ env.ENV }}-${{ inputs.suite }}-${{ inputs.kind }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            labs-v1-${{ env.ENV }}-${{ inputs.suite }}-${{ inputs.kind }}-
+      - name: Merge Playwright, Allure and ReportingLabs
+        id: merge
         run: |
           set -euo pipefail
           for ((i=1; i<=TOTAL; i++)); do
             test -s "blobs/part-$i.zip" || { echo "::error::Missing results for shard $i"; exit 1; }
           done
-          npx --no-install playwright merge-reports --reporter=html blobs
+          cat > merge.cjs <<'JS'
+          module.exports = { reporter: [
+            ['html', {outputFolder:'playwright-report', open:'never'}],
+            ['allure-playwright', {resultsDir:'allure-results'}],
+            ['reporting-labs', {outputFolder:'reporting-labs', emitJson:true, pdf:false}]
+          ] };
+          JS
+          npx --no-install playwright merge-reports -c merge.cjs blobs
           test -s playwright-report/index.html
-
-      - name: Upload Playwright HTML
+          test -s reporting-labs/index.html
+          summary=$(jq -er '[.tests[].outcome] as $o |
+            if ($o|length)==0 then error("No tests reported") else
+            "\($o|length) tests · \([$o[]|select(.=="passed")]|length) passed · \([$o[]|select(.=="failed")]|length) failed · \([$o[]|select(.=="flaky")]|length) flaky · \([$o[]|select(.=="skipped")]|length) skipped" end' reporting-labs/report.json)
+          echo "summary=$summary" >> "$GITHUB_OUTPUT"
+      - name: Build Allure HTML
+        run: |
+          set -euo pipefail
+          compgen -G 'allure-results/*-result.json' >/dev/null || { echo "::error::Missing Allure results"; exit 1; }
+          if [[ -x node_modules/.bin/allure ]]; then
+            node_modules/.bin/allure generate allure-results --clean -o allure-report
+          else
+            npx --yes allure-commandline@2.46.2 generate allure-results --clean -o allure-report
+          fi
+          test -s allure-report/index.html
+      - name: Upload merged html
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-html
+          name: merged-html
           path: playwright-report/
           retention-days: 30
           overwrite: true
           if-no-files-found: error
-
-      # Optional reporters use the project's installed packages. No second test run.
-      - name: Generate additional reports if installed
-        run: |
-          set -euo pipefail
-          if [[ -d node_modules/reporting-labs ]]; then
-            echo "module.exports = {reporter:[['reporting-labs',{outputFolder:'reporting-labs',pdf:false,emitJson:true}]]};" > labs.cjs
-            npx --no-install playwright merge-reports -c labs.cjs blobs || echo "::warning::ReportingLabs merge failed"
-          fi
-          if [[ -d node_modules/allure-playwright ]]; then
-            npx --no-install playwright merge-reports --reporter=allure-playwright blobs || echo "::warning::Allure merge failed"
-            if [[ -x node_modules/.bin/allure && -d allure-results ]]; then
-              node_modules/.bin/allure generate allure-results --clean -o allure-report || echo "::warning::Allure HTML unavailable. Check Allure CLI and Java."
-            fi
-          fi
-      - name: Upload available additional reports
+      - name: Upload merged allure
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: additional-reports
-          path: |
-            allure-results/
-            allure-report/
-            reporting-labs/
-          if-no-files-found: ignore
-          overwrite: true
+          name: merged-allure
+          path: allure-report/
           retention-days: 30
+          overwrite: true
+          if-no-files-found: error
+      - name: Upload merged rlabs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: merged-rlabs
+          path: reporting-labs/
+          retention-days: 30
+          overwrite: true
+          if-no-files-found: error
 
   pages:
     name: Publish report dashboard
@@ -186,18 +240,16 @@ jobs:
     outputs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - name: Download merged HTML
+      - name: Download the three merged reports only
         uses: actions/download-artifact@v4
-        with: {name: playwright-html, path: all-reports/html}
-      - name: Download optional reports
-        uses: actions/download-artifact@v4
-        with: {pattern: additional-reports, path: all-reports, merge-multiple: true}
+        with: {pattern: 'merged-*', path: all-reports}
       - name: Organize reports for GitHub Pages
         shell: python
         env:
           TARGET: ${{ inputs.environment }}
           SUITE: ${{ inputs.suite }}
           KIND: ${{ inputs.kind }}
+          SUMMARY: ${{ needs.reports.outputs.summary }}
           RESULT: ${{ needs.test.result }}
         run: |
           from datetime import datetime, timezone
@@ -208,12 +260,10 @@ jobs:
           root = Path('pages-deploy/runs') / e['GITHUB_RUN_ID']
           root.mkdir(parents=True)
           links = []
-          for folder, code, label in [('html','html','Playwright HTML'), ('allure-report','allure','Allure'), ('reporting-labs','rlabs','ReportingLabs')]:
-              source = Path('all-reports') / folder
+          for code, label in [('html','Playwright HTML'), ('allure','Allure'), ('rlabs','ReportingLabs')]:
+              source = Path('all-reports') / ('merged-' + code)
               if not (source / 'index.html').is_file():
-                  if folder == 'html':
-                      raise SystemExit('Missing Playwright HTML report')
-                  continue
+                  raise SystemExit(f'Missing merged report: {code}')
               shutil.copytree(source, root / code)
               links.append(f'<a class="btn {code}-btn" href="{code}/index.html">{label}</a>')
           styles = """
@@ -241,7 +291,7 @@ jobs:
           <h1>🎭 Pipeline Reports <span class="env-tag tag-selected">{escape(e['TARGET'])}</span></h1>
           <p class="meta">Run {e['GITHUB_RUN_ID']} · {escape(e['GITHUB_REF_NAME'])} · {date}</p>
           <div class="card"><h2>{escape(e['SUITE'])} / {escape(e['KIND'])} · {e['RESULT']}</h2>
-          <p>Chromium · Shards {e['TOTAL']}</p><div class="links">{''.join(links)}</div>
+          <p>{escape(e["SUMMARY"])}</p><p>Chromium · Shards {e['TOTAL']}</p><div class="links">{''.join(links)}</div>
           </div></main></body></html>""", encoding='utf-8')
 
       # Archive each run, then explicitly deploy the archive using GitHub Actions.
@@ -271,6 +321,7 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     env:
+      SUMMARY: ${{ needs.reports.outputs.summary }}
       TESTS: ${{ needs.test.result }}
       REPORTS: ${{ needs.reports.result }}
       PAGES: ${{ needs.pages.result }}
@@ -300,6 +351,7 @@ jobs:
               overall = '⏭️ INCOMPLETE'
           title = f"Playwright #{e['GITHUB_RUN_NUMBER']} · {e['TARGET']} · {overall}"
           details = f"{e['SUITE']} / {e['KIND']} · Shards {e['TOTAL']}"
+          details += " · " + (e.get("SUMMARY") or "Counts unavailable")
           info = f"Branch {e['GITHUB_REF_NAME']} · Triggered by {e['GITHUB_ACTOR']}"
           links = [('GitHub Actions and artifacts', e['RUN_URL'])]
           if e['PAGES'] == 'success' and e.get('SITE'):
@@ -358,13 +410,14 @@ jobs:
         if: inputs.email
         id: mail
         env:
+          RECIPIENT: ${{ secrets.EMAIL_TO }}
           USERNAME: ${{ secrets.EMAIL_USERNAME }}
           PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
         run: |
-          if [[ -n "$USERNAME" && -n "$PASSWORD" ]]; then
+          if [[ -n "$USERNAME" && -n "$PASSWORD" && -n "$RECIPIENT" ]]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::Email skipped. Set EMAIL_USERNAME and EMAIL_PASSWORD."
+            echo "::warning::Email skipped. Set EMAIL_USERNAME, EMAIL_PASSWORD and EMAIL_TO."
           fi
       - name: Send email with dashboard
         if: steps.mail.outputs.ready == 'true'
@@ -377,7 +430,7 @@ jobs:
           username: ${{ secrets.EMAIL_USERNAME }}
           password: ${{ secrets.EMAIL_PASSWORD }}
           subject: ${{ steps.status.outputs.subject }}
-          to: ${{ secrets.EMAIL_TO || 'swapnilkamble4202@gmail.com' }}
+          to: ${{ secrets.EMAIL_TO }}
           from: "CI Bot <${{ secrets.EMAIL_USERNAME }}>"
           html_body: file://dashboard.html
 
