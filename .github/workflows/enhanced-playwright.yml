@@ -1,5 +1,5 @@
 # Save in .github/workflows/ in the Playwright repository.
-name: Playwright Enhanced
+name: Playwright Enhanced (gh-pages)
 run-name: "${{ inputs.environment }} · ${{ inputs.suite }} / ${{ inputs.kind }} · ${{ inputs.shards }} job(s)"
 
 on:
@@ -233,7 +233,6 @@ jobs:
     permissions:
       contents: write
       pages: write
-      id-token: write
     concurrency:
       group: gh-pages
       cancel-in-progress: false
@@ -294,24 +293,40 @@ jobs:
           <p>{escape(e["SUMMARY"])}</p><p>Chromium · Shards {e['TOTAL']}</p><div class="links">{''.join(links)}</div>
           </div></main></body></html>""", encoding='utf-8')
 
-      # Archive each run, then explicitly deploy the archive using GitHub Actions.
-      - name: Preserve previous dashboards
+      - name: Check branch publishing settings
+        id: deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          site=$(gh api "repos/$GITHUB_REPOSITORY/pages")
+          jq -e '.source.branch == "gh-pages" and .source.path == "/" and .build_type != "workflow"' <<< "$site" >/dev/null || {
+            echo "::error::Expected Pages source gh-pages / (root)."
+            exit 1
+          }
+          url=$(jq -er '.html_url' <<< "$site")
+          echo "page_url=$url" >> "$GITHUB_OUTPUT"
+
+      # Push to the configured branch root. Keep existing site files and earlier runs.
+      - name: Publish report files to gh-pages
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
           publish_dir: pages-deploy
           keep_files: true
-      - uses: actions/checkout@v6
-        with: {ref: gh-pages, path: archive, persist-credentials: false}
-      - uses: actions/upload-pages-artifact@v4
-        with:
-          path: archive
-          name: pages-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Deploy to GitHub Pages
-        id: deploy
-        uses: actions/deploy-pages@v4
-        with:
-          artifact_name: pages-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # A GITHUB_TOKEN push alone does not trigger the branch-based build.
+      - name: Request a GitHub Pages build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent; then
+            echo "Pages build requested. Report links may take a few minutes to update." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::Reports were pushed to gh-pages, but the Pages build request failed. Check the live site or use the run artifacts."
+            echo "**Pages build request failed.** Report files are on gh-pages. Use the run artifacts until the site updates." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   notify:
     name: Pipeline summary, email and Slack
@@ -340,7 +355,7 @@ jobs:
           from pathlib import Path
           e = os.environ
           icons = {'success':'✅', 'skipped':'⏭️', 'failure':'❌', 'cancelled':'🚫'}
-          jobs = [('Chromium tests', e['TESTS']), ('Report generation', e['REPORTS']), ('GitHub Pages', e['PAGES'])]
+          jobs = [('Chromium tests', e['TESTS']), ('Report generation', e['REPORTS']), ('Pages branch update', e['PAGES'])]
           if any(value == 'failure' for _,value in jobs):
               overall = '❌ SOME FAILURES'
           elif any(value == 'cancelled' for _,value in jobs):
@@ -355,14 +370,16 @@ jobs:
           info = f"Branch {e['GITHUB_REF_NAME']} · Triggered by {e['GITHUB_ACTOR']}"
           links = [('GitHub Actions and artifacts', e['RUN_URL'])]
           if e['PAGES'] == 'success' and e.get('SITE'):
-              links.insert(0, ('View reports', e['SITE'].rstrip('/') + '/runs/' + e['GITHUB_RUN_ID'] + '/index.html'))
+              base = e['SITE'].rstrip('/') + '/runs/' + e['GITHUB_RUN_ID'] + '/'
+              links = [('Dashboard', base + 'index.html'), ('Playwright HTML', base + 'html/index.html'),
+                       ('Allure', base + 'allure/index.html')] + links
           with open(e['GITHUB_OUTPUT'], 'a') as out:
               print('subject=' + title, file=out)
           with open(e['GITHUB_STEP_SUMMARY'], 'a') as summary:
-              print(f'### {title}\\n\\n{details}\\n', file=summary)
+              print(f'### {title}\n\n{details}\n', file=summary)
               for name, value in jobs:
                   print(f'- {icons[value]} {name} — {value}', file=summary)
-              print('\\n' + ' · '.join(f'[{name}]({url})' for name,url in links), file=summary)
+              print('\n' + ' · '.join(f'[{name}]({url})' for name,url in links), file=summary)
           rows = ''.join(f'<tr><td>{name}</td><td>{icons[value]} {value}</td></tr>' for name,value in jobs)
           buttons = ''.join(f'<a class="report-link" href="{escape(url)}">{name}</a>' for name,url in links)
           styles = """
@@ -401,8 +418,8 @@ jobs:
           actions = [{'type':'button','text':{'type':'plain_text','text':name},'url':url} for name,url in links]
           actions[0]['style'] = 'primary'
           blocks = [{'type':'header','text':{'type':'plain_text','text':'🎭 Playwright CI/CD Pipeline Report'}},
-                    block(title + '\\n' + details + '\\n' + info), {'type':'divider'},
-                    block('\\n'.join(f'{icons[value]} {name} — {value}' for name,value in jobs)),
+                    block(title + '\n' + details + '\n' + info), {'type':'divider'},
+                    block('\n'.join(f'{icons[value]} {name} — {value}' for name,value in jobs)),
                     {'type':'actions','elements':actions}]
           Path('slack.json').write_text(json.dumps({'text':title,'blocks':blocks}))
 
