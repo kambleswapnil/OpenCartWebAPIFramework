@@ -22,3 +22,21 @@ for (const row of productData) {
         expect(await page.title()).toBe(row.productName);
     })
 }
+
+test('verify search with nonexistent product',
+    { tag: ['@regression', '@ui', '@negative'] },
+    async ({ homePage, searchResultPage }) => {
+
+        const invalidProduct = 'InvalidProductXYZ98765';
+
+        await homePage.doSearch(invalidProduct);
+
+        await expect(
+            searchResultPage.getNoResultsMessage()
+        ).toBeVisible();
+
+        await expect(
+            searchResultPage.getSearchResults()
+        ).toHaveCount(0);
+
+    });
